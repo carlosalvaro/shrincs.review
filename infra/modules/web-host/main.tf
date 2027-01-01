@@ -166,6 +166,9 @@ resource "aws_s3_bucket" "backups" {
   bucket              = local.buckets.backups
   object_lock_enabled = true
   tags                = { "shrincs:role" = "backup" }
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "aws_s3_bucket_public_access_block" "site" {
@@ -771,6 +774,14 @@ resource "aws_wafv2_web_acl" "site" {
     allow {}
   }
 
+  association_config {
+    request_body {
+      cloudfront {
+        default_size_inspection_limit = "KB_64"
+      }
+    }
+  }
+
   rule {
     name     = "aws-ip-reputation"
     priority = 10
@@ -1206,6 +1217,14 @@ resource "aws_wafv2_web_acl" "artifacts" {
 
   default_action {
     allow {}
+  }
+
+  association_config {
+    request_body {
+      cloudfront {
+        default_size_inspection_limit = "KB_64"
+      }
+    }
   }
 
   rule {

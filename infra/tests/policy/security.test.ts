@@ -625,3 +625,43 @@ describe("Bedrock model invocation logging stores metadata only (bootstrap)", ()
     expect(tf.find((t) => t.path === "bootstrap/outputs.tf")?.code ?? "").toMatch(/output\s+"bedrock_logs_bucket"/);
   });
 });
+
+describe("post-audit IaC security hardening (2027-01-01)", () => {
+  it("codifies protocol-signing CMK non-empty EC2 deny list and policy-mutation guard", () => {
+    const boot = tf.find((t) => t.path === "bootstrap/main.tf")?.code ?? "";
+    const cmk = resources(boot, "aws_kms_key").find((r) => r.name === "protocol_signing")?.body ?? "";
+    expect(cmk).toContain("DenyCodingAndBuildEc2RolesCryptoAndPolicyMutation");
+    expect(cmk).toContain('"kms:PutKeyPolicy"');
+    expect(cmk).toContain('"kms:ScheduleKeyDeletion"');
+    expect(boot).toContain("role/shrincs-review-ec2-*");
+    expect(boot).toContain("assumed-role/shrincs-review-ec2-*/*");
+    expect(cmk).not.toMatch(/"aws:PrincipalArn"\s*=\s*\[\s*\]/);
+  });
+
+  it("raises CloudFront WAFv2 body inspection limit to KB_64 and protects audit/trail/backups with prevent_destroy", () => {
+    const web = tf.find((t) => t.path === "modules/web-host/main.tf")?.code ?? "";
+    const siteWaf = resources(web, "aws_wafv2_web_acl").find((r) => r.name === "site")?.body ?? "";
+    expect(siteWaf).toMatch(/default_size_inspection_limit\s*=\s*"KB_64"/);
+
+    const backups = resources(web, "aws_s3_bucket").find((r) => r.name === "backups")?.body ?? "";
+    expect(backups).toMatch(/prevent_destroy\s*=\s*true/);
+
+    const broker = tf.find((t) => t.path === "modules/github-app-broker/main.tf")?.code ?? "";
+    const audit = resources(broker, "aws_s3_bucket").find((r) => r.name === "audit")?.body ?? "";
+    expect(audit).toMatch(/prevent_destroy\s*=\s*true/);
+
+    const boot = tf.find((t) => t.path === "bootstrap/main.tf")?.code ?? "";
+    const trail = resources(boot, "aws_s3_bucket").find((r) => r.name === "trail")?.body ?? "";
+    const mgmt = resources(boot, "aws_cloudtrail").find((r) => r.name === "management")?.body ?? "";
+    expect(trail).toMatch(/prevent_destroy\s*=\s*true/);
+    expect(mgmt).toMatch(/prevent_destroy\s*=\s*true/);
+  });
+
+  it("preserves querystrings and collapses leading slashes on CloudFront canonical host redirects", () => {
+    for (const tmpl of ["modules/web-host/viewer-request.js.tftpl", "modules/web-host/node-viewer-request.js.tftpl"]) {
+      const src = read(join(INFRA, tmpl));
+      expect(src, tmpl).toContain("serializeQuerystring(request.querystring)");
+      expect(src, tmpl).toContain('.replace(/^\\/+/, "")');
+    }
+  });
+});
